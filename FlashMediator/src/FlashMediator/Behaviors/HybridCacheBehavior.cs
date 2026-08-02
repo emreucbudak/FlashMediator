@@ -18,7 +18,16 @@ public sealed class HybridCacheBehavior<TRequest, TResponse> : IPipelineBehavior
     {
         if (request is not ICacheableQuery cacheableQuery)
         {
-            return await next().ConfigureAwait(false);
+            var response = await next();
+
+            if (request is ICacheInvalidator cacheInvalidator)
+            {
+                await _hybridCache.RemoveByTagAsync(
+                    cacheInvalidator.CacheTags,
+                    cancellationToken);
+            }
+
+            return response;
         }
 
         var options = new HybridCacheEntryOptions
@@ -31,6 +40,7 @@ public sealed class HybridCacheBehavior<TRequest, TResponse> : IPipelineBehavior
             cacheableQuery.CacheKey,
             _ => new ValueTask<TResponse>(next()),
             options,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            tags: cacheableQuery.CacheTags,
+            cancellationToken: cancellationToken);
     }
 }
