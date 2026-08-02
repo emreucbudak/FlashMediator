@@ -38,5 +38,13 @@ namespace FlashMediator;
             services.AddTransient(typeof(IPipelineBehavior<,>), behaviorType);
             return services;
         }
+
+        public static IServiceCollection AddFlashMediatorHybridCache(this IServiceCollection services)
+        {
+            services.AddHybridCache();
+            services.AddTransient(typeof(IPipelineBehavior<,>), typeof(HybridCacheBehavior<,>));
+
+            return services;
+        }
     }
 
