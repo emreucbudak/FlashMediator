@@ -112,7 +112,7 @@ public sealed class ProductService
         _mediator = mediator;
     }
 
-    public Task<ProductDto> GetProductAsync(
+    public ValueTask<ProductDto> GetProductAsync(
         Guid productId,
         CancellationToken cancellationToken)
     {
