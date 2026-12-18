@@ -21,7 +21,7 @@ internal class VoidRequestHandlerWrapperImpl<TRequest> : RequestHandlerWrapper
 {
     public override Task Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
     {
-        async Task<Unit> Handler()
+        async ValueTask<Unit> Handler()
         {
             await serviceProvider.GetRequiredService<IRequestHandler<TRequest>>()
                 .Handle((TRequest)request, cancellationToken);
@@ -32,7 +32,8 @@ internal class VoidRequestHandlerWrapperImpl<TRequest> : RequestHandlerWrapper
             .GetServices<IPipelineBehavior<TRequest, Unit>>()
             .Reverse()
             .Aggregate((RequestHandlerDelegate<Unit>)Handler,
-                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))();
+                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))()
+            .AsTask();
     }
 }
 
@@ -41,16 +42,17 @@ internal class GenericRequestHandlerWrapperImpl<TRequest, TResponse> : RequestHa
 {
     public override Task<TResponse> Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
     {
-        Task<TResponse> Handler()
+        ValueTask<TResponse> Handler()
         {
-            return serviceProvider.GetRequiredService<IRequestHandler<TRequest, TResponse>>()
-                .Handle((TRequest)request, cancellationToken);
+            return new ValueTask<TResponse>(serviceProvider.GetRequiredService<IRequestHandler<TRequest, TResponse>>()
+                .Handle((TRequest)request, cancellationToken));
         }
 
         return serviceProvider
             .GetServices<IPipelineBehavior<TRequest, TResponse>>()
             .Reverse()
             .Aggregate((RequestHandlerDelegate<TResponse>)Handler,
-                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))();
+                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))()
+            .AsTask();
     }
 }
