@@ -8,18 +8,18 @@ internal abstract class RequestHandlerBase
 
 internal abstract class RequestHandlerWrapper : RequestHandlerBase
 {
-    public abstract Task Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken);
+    public abstract ValueTask Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken);
 }
 
 internal abstract class RequestHandlerWrapper<TResponse> : RequestHandlerBase
 {
-    public abstract Task<TResponse> Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken);
+    public abstract ValueTask<TResponse> Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken);
 }
 
 internal class VoidRequestHandlerWrapperImpl<TRequest> : RequestHandlerWrapper
     where TRequest : IRequest
 {
-    public override Task Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
+    public override ValueTask Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
     {
         async ValueTask<Unit> Handler()
         {
@@ -28,19 +28,31 @@ internal class VoidRequestHandlerWrapperImpl<TRequest> : RequestHandlerWrapper
             return Unit.Value;
         }
 
-        return serviceProvider
+        var result = serviceProvider
             .GetServices<IPipelineBehavior<TRequest, Unit>>()
             .Reverse()
             .Aggregate((RequestHandlerDelegate<Unit>)Handler,
-                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))()
-            .AsTask();
+                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))();
+
+        if (result.IsCompletedSuccessfully)
+        {
+            _ = result.Result;
+            return ValueTask.CompletedTask;
+        }
+
+        return AwaitResult(result);
+    }
+
+    private static async ValueTask AwaitResult(ValueTask<Unit> result)
+    {
+        await result;
     }
 }
 
 internal class GenericRequestHandlerWrapperImpl<TRequest, TResponse> : RequestHandlerWrapper<TResponse>
     where TRequest : IRequest<TResponse>
 {
-    public override Task<TResponse> Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
+    public override ValueTask<TResponse> Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
     {
         ValueTask<TResponse> Handler()
         {
@@ -52,7 +64,6 @@ internal class GenericRequestHandlerWrapperImpl<TRequest, TResponse> : RequestHa
             .GetServices<IPipelineBehavior<TRequest, TResponse>>()
             .Reverse()
             .Aggregate((RequestHandlerDelegate<TResponse>)Handler,
-                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))()
-            .AsTask();
+                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))();
     }
 }

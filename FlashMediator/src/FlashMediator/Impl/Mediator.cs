@@ -12,7 +12,7 @@ namespace FlashMediator;
             _serviceProvider = serviceProvider;
         }
 
-        public Task Send(IRequest request, CancellationToken cancellationToken = default)
+        public ValueTask Send(IRequest request, CancellationToken cancellationToken = default)
         {
             if (request is null) throw new ArgumentNullException(nameof(request));
 
@@ -27,7 +27,7 @@ namespace FlashMediator;
             return handler.Handle(request, _serviceProvider, cancellationToken);
         }
 
-        public Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
+        public ValueTask<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
         {
             if (request is null) throw new ArgumentNullException(nameof(request));
 
