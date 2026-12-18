@@ -13,7 +13,7 @@ It provides:
 - automatic handler discovery
 - optional two-level caching through Microsoft HybridCache
 
-Since 2.0, the whole pipeline runs on `ValueTask`. A response served from the in-memory cache reaches the caller without allocating a `Task`.
+Since 2.0.1, the whole pipeline runs on `ValueTask`. A response served from the in-memory cache reaches the caller without allocating a `Task`.
 
 ## Features
 
@@ -31,7 +31,7 @@ Since 2.0, the whole pipeline runs on `ValueTask`. A response served from the in
 - Redis is not required
 - Native .NET dependency injection support
 
-## What's New in 2.0
+## What's New in 2.0.1
 
 - `IMediator.Send` returns `ValueTask` / `ValueTask<TResponse>`.
 - `IPipelineBehavior.Handle` and `RequestHandlerDelegate` return `ValueTask<TResponse>`.
@@ -39,9 +39,9 @@ Since 2.0, the whole pipeline runs on `ValueTask`. A response served from the in
 - A void request whose pipeline finishes synchronously returns `ValueTask.CompletedTask`.
 - Request handlers (`IRequestHandler`) are unchanged and still return `Task`.
 
-### Benchmark (1.x vs 2.0)
+### Benchmark (1.x vs 2.0.1)
 
-| Scenario | 1.x | 2.0 |
+| Scenario | 1.x | 2.0.1 |
 |---|---|---|
 | L1 cache hit | 239 ns, 640 B | 116 ns, 480 B |
 | Query without cache | 159 ns, 392 B | 164 ns, 368 B |
@@ -57,12 +57,14 @@ Measured with BenchmarkDotNet on .NET 10 on one machine. Your numbers will diffe
 ## Installation
 
 ```bash
-dotnet add package FlashMediator
+dotnet add package FlashMediator --version 2.0.1
 ```
 
 ```powershell
-Install-Package FlashMediator
+Install-Package FlashMediator -Version 2.0.1
 ```
+
+Use 2.0.1 or later. Version 2.0.0 was published without the `ValueTask` changes and still exposes the 1.x `Task` signatures.
 
 ## Registration
 
@@ -365,7 +367,7 @@ A `ValueTask` must be consumed exactly once.
 
 ## Migrating from 1.x
 
-| API | 1.x | 2.0 |
+| API | 1.x | 2.0.1 |
 |---|---|---|
 | `IMediator.Send(IRequest)` | `Task` | `ValueTask` |
 | `IMediator.Send<TResponse>(...)` | `Task<TResponse>` | `ValueTask<TResponse>` |
