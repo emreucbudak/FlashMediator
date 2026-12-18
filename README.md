@@ -4,9 +4,16 @@
 [![NuGet Downloads](https://img.shields.io/nuget/dt/FlashMediator?style=for-the-badge)](https://www.nuget.org/packages/FlashMediator)
 [![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
-FlashMediator is a lightweight, dependency-injection-friendly mediator library for building CQRS-style .NET applications.
+FlashMediator is a lightweight mediator library for building CQRS-style .NET applications. It works with the built-in .NET dependency injection container.
 
-It provides request/response dispatching, commands without responses, pipeline behaviors, automatic handler discovery, and optional two-level caching through Microsoft HybridCache.
+It provides:
+- request/response dispatching
+- commands without responses
+- pipeline behaviors
+- automatic handler discovery
+- optional two-level caching through Microsoft HybridCache
+
+Since 2.0, the whole pipeline runs on `ValueTask`. A response served from the in-memory cache reaches the caller without allocating a `Task`.
 
 ## Features
 
@@ -14,31 +21,44 @@ It provides request/response dispatching, commands without responses, pipeline b
 - Commands without response values
 - Automatic request handler registration
 - Open generic pipeline behaviors
+- `ValueTask` based pipeline
 - Cancellation token propagation
 - Reflection-cached request dispatching
 - Optional HybridCache integration
 - In-memory L1 caching by default
 - Optional Redis or another `IDistributedCache` provider as L2
 - Tag-based cache invalidation
-- No Redis requirement
+- Redis is not required
 - Native .NET dependency injection support
 
-## Requirements
+## What's New in 2.0
 
-FlashMediator targets:
+- `IMediator.Send` returns `ValueTask` / `ValueTask<TResponse>`.
+- `IPipelineBehavior.Handle` and `RequestHandlerDelegate` return `ValueTask<TResponse>`.
+- `HybridCacheBehavior` returns cache results directly, with no async state machine and no closure. An L1 cache hit completes synchronously through the whole pipeline.
+- A void request whose pipeline finishes synchronously returns `ValueTask.CompletedTask`.
+- Request handlers (`IRequestHandler`) are unchanged and still return `Task`.
+
+### Benchmark (1.x vs 2.0)
+
+| Scenario | 1.x | 2.0 |
+|---|---|---|
+| L1 cache hit | 239 ns, 640 B | 116 ns, 480 B |
+| Query without cache | 159 ns, 392 B | 164 ns, 368 B |
+| Void command | 141 ns, 392 B | 136 ns, 368 B |
+
+Measured with BenchmarkDotNet on .NET 10 on one machine. Your numbers will differ.
+
+## Requirements
 
 - .NET 10.0 or later
 - Microsoft.Extensions.DependencyInjection
 
 ## Installation
 
-Install FlashMediator from NuGet:
-
 ```bash
 dotnet add package FlashMediator
 ```
-
-Or with the NuGet Package Manager:
 
 ```powershell
 Install-Package FlashMediator
@@ -46,7 +66,7 @@ Install-Package FlashMediator
 
 ## Registration
 
-Register FlashMediator and specify the assemblies that contain your request handlers:
+Register FlashMediator and pass the assemblies that contain your request handlers:
 
 ```csharp
 using FlashMediator;
@@ -54,7 +74,7 @@ using FlashMediator;
 builder.Services.AddFlashMediator(typeof(Program).Assembly);
 ```
 
-Multiple assemblies can be registered:
+You can register several assemblies at once:
 
 ```csharp
 builder.Services.AddFlashMediator(
@@ -62,21 +82,21 @@ builder.Services.AddFlashMediator(
     typeof(ApplicationAssemblyMarker).Assembly);
 ```
 
-FlashMediator scans the supplied assemblies and registers implementations of:
+FlashMediator scans these assemblies and registers every implementation of:
 
 - `IRequestHandler<TRequest>`
 - `IRequestHandler<TRequest, TResponse>`
 
 ## Request with a Response
 
-Define a request by implementing `IRequest<TResponse>`:
+Define the request:
 
 ```csharp
 public sealed record GetProductQuery(Guid ProductId)
     : IRequest<ProductDto>;
 ```
 
-Create its handler:
+Write its handler:
 
 ```csharp
 public sealed class GetProductQueryHandler
@@ -100,39 +120,33 @@ public sealed class GetProductQueryHandler
 }
 ```
 
-Send the request through `IMediator`:
+Send it through `IMediator`:
 
 ```csharp
-public sealed class ProductService
+var product = await mediator.Send(
+    new GetProductQuery(productId),
+    cancellationToken);
+```
+
+Or return the result directly from a method:
+
+```csharp
+public ValueTask<ProductDto> GetProductAsync(
+    Guid productId,
+    CancellationToken cancellationToken)
 {
-    private readonly IMediator _mediator;
-
-    public ProductService(IMediator mediator)
-    {
-        _mediator = mediator;
-    }
-
-    public ValueTask<ProductDto> GetProductAsync(
-        Guid productId,
-        CancellationToken cancellationToken)
-    {
-        return _mediator.Send(
-            new GetProductQuery(productId),
-            cancellationToken);
-    }
+    return _mediator.Send(
+        new GetProductQuery(productId),
+        cancellationToken);
 }
 ```
 
 ## Command without a Response
 
-Use `IRequest` for operations that do not return a response value:
-
 ```csharp
 public sealed record DeleteProductCommand(Guid ProductId)
     : IRequest;
 ```
-
-Create its handler:
 
 ```csharp
 public sealed class DeleteProductCommandHandler
@@ -156,8 +170,6 @@ public sealed class DeleteProductCommandHandler
 }
 ```
 
-Send the command:
-
 ```csharp
 await mediator.Send(
     new DeleteProductCommand(productId),
@@ -166,19 +178,7 @@ await mediator.Send(
 
 ## Pipeline Behaviors
 
-Pipeline behaviors can run logic before and after request handlers.
-
-Common use cases include:
-
-- Logging
-- Validation
-- Authorization
-- Transactions
-- Performance monitoring
-- Exception handling
-- Caching
-
-Create an open generic behavior:
+Pipeline behaviors run logic before and after request handlers. Typical uses are logging, validation, authorization, transactions, performance monitoring, exception handling and caching.
 
 ```csharp
 public sealed class LoggingBehavior<TRequest, TResponse>
@@ -212,20 +212,27 @@ public sealed class LoggingBehavior<TRequest, TResponse>
 }
 ```
 
-Register the behavior:
-
 ```csharp
-builder.Services.AddPipelineBehavior(
-    typeof(LoggingBehavior<,>));
+builder.Services.AddPipelineBehavior(typeof(LoggingBehavior<,>));
 ```
 
-Behaviors execute in registration order before the handler and unwind in reverse order after the handler completes.
+Behaviors run in registration order before the handler, then unwind in reverse order after it.
+
+If a behavior has nothing to do asynchronously, make it non-async and return `next()` directly. That keeps the synchronous path allocation-free:
+
+```csharp
+public ValueTask<TResponse> Handle(
+    TRequest request,
+    RequestHandlerDelegate<TResponse> next,
+    CancellationToken cancellationToken)
+{
+    return next();
+}
+```
 
 ## HybridCache Integration
 
-FlashMediator can automatically cache requests that implement `ICacheableQuery`.
-
-Enable HybridCache support:
+FlashMediator can cache every request that implements `ICacheableQuery`.
 
 ```csharp
 builder.Services
@@ -233,7 +240,7 @@ builder.Services
     .AddFlashMediatorHybridCache();
 ```
 
-Without a distributed cache provider, HybridCache uses the application's in-memory cache as L1.
+Without a distributed cache provider, HybridCache uses in-memory L1 only:
 
 ```text
 Request
@@ -247,49 +254,36 @@ Store response in L1
 
 ## Cacheable Queries
 
-Implement both `IRequest<TResponse>` and `ICacheableQuery`:
-
 ```csharp
 public sealed record GetProductByIdQuery(Guid ProductId)
     : IRequest<ProductDto>, ICacheableQuery
 {
     public string CacheKey => $"products:{ProductId}";
 
-    public TimeSpan? Expiration =>
-        TimeSpan.FromMinutes(10);
+    public TimeSpan? Expiration => TimeSpan.FromMinutes(10);
 
-    public TimeSpan? LocalCacheExpiration =>
-        TimeSpan.FromMinutes(1);
+    public TimeSpan? LocalCacheExpiration => TimeSpan.FromMinutes(1);
 
     public IReadOnlyCollection<string> CacheTags =>
         ["products", $"product:{ProductId}"];
 }
 ```
 
-The cache configuration properties are:
-
 | Property | Description |
 |---|---|
-| `CacheKey` | Unique key used to store and retrieve the response |
-| `Expiration` | Overall cache lifetime, including the distributed cache |
-| `LocalCacheExpiration` | Lifetime of the entry in the local in-memory cache |
-| `CacheTags` | Tags associated with the cached response |
+| `CacheKey` | Unique key used to store and read the response |
+| `Expiration` | Total cache lifetime, including the distributed cache |
+| `LocalCacheExpiration` | Lifetime in the local in-memory cache |
+| `CacheTags` | Tags attached to the cached response |
 
-On a cache hit, the handler is not executed.
-
-On a cache miss, FlashMediator executes the handler and stores its response through HybridCache.
+- On a cache hit, the handler does not run.
+- On a cache miss, the handler runs and its response is stored in HybridCache.
 
 ## Redis as L2 Cache
-
-HybridCache automatically uses a registered `IDistributedCache` implementation as its secondary cache.
-
-Install the Redis provider:
 
 ```bash
 dotnet add package Microsoft.Extensions.Caching.StackExchangeRedis
 ```
-
-Register Redis:
 
 ```csharp
 builder.Services.AddStackExchangeRedisCache(options =>
@@ -297,17 +291,11 @@ builder.Services.AddStackExchangeRedisCache(options =>
     options.Configuration =
         builder.Configuration.GetConnectionString("Redis");
 });
-```
 
-Then enable FlashMediator caching:
-
-```csharp
 builder.Services
     .AddFlashMediator(typeof(Program).Assembly)
     .AddFlashMediatorHybridCache();
 ```
-
-The resulting cache hierarchy is:
 
 ```text
 Request
@@ -321,16 +309,14 @@ Request Handler
 Store response in L1 and L2
 ```
 
-L1 belongs to the current application instance. L2 is shared by all application instances connected to the same distributed cache.
+L1 belongs to a single application instance. L2 is shared by every instance connected to the same distributed cache.
 
 ## Tag-Based Cache Invalidation
 
-Commands can invalidate cached queries by implementing `ICacheInvalidator`.
+Commands can clear cached queries by implementing `ICacheInvalidator`:
 
 ```csharp
-public sealed record UpdateProductCommand(
-    Guid ProductId,
-    string Name)
+public sealed record UpdateProductCommand(Guid ProductId, string Name)
     : IRequest, ICacheInvalidator
 {
     public IReadOnlyCollection<string> CacheTags =>
@@ -338,33 +324,7 @@ public sealed record UpdateProductCommand(
 }
 ```
 
-Create the command handler normally:
-
-```csharp
-public sealed class UpdateProductCommandHandler
-    : IRequestHandler<UpdateProductCommand>
-{
-    private readonly IProductRepository _products;
-
-    public UpdateProductCommandHandler(
-        IProductRepository products)
-    {
-        _products = products;
-    }
-
-    public async Task Handle(
-        UpdateProductCommand request,
-        CancellationToken cancellationToken)
-    {
-        await _products.UpdateAsync(
-            request.ProductId,
-            request.Name,
-            cancellationToken);
-    }
-}
-```
-
-After the handler completes successfully, FlashMediator invalidates entries associated with the specified tags using `HybridCache.RemoveByTagAsync`.
+After the handler completes successfully, FlashMediator removes the matching entries with `HybridCache.RemoveByTagAsync`. If the handler throws, nothing is invalidated.
 
 ```text
 UpdateProductCommand
@@ -375,47 +335,53 @@ Invalidate "products"
 Invalidate "product:{id}"
 ```
 
-If the handler throws an exception, cache invalidation is not performed.
-
-A create command usually invalidates the collection tag:
-
-```csharp
-public sealed record CreateProductCommand(string Name)
-    : IRequest<Guid>, ICacheInvalidator
-{
-    public IReadOnlyCollection<string> CacheTags =>
-        ["products"];
-}
-```
-
-An update or delete command can invalidate both collection and entity tags:
-
-```csharp
-public IReadOnlyCollection<string> CacheTags =>
-    ["products", $"product:{ProductId}"];
-```
-
 ## Cache Key Recommendations
 
-Cache keys should include every value that can change the result.
-
-For example:
+A cache key must include every value that can change the result. For example:
 
 ```csharp
 public string CacheKey =>
     $"tenant:{TenantId}:products:{ProductId}";
 ```
 
-Consider including:
+Values to consider:
+- tenant or organization id
+- user id, for user-specific data
+- entity id
+- page number and page size
+- filters and sorting
+- language or culture
 
-- Tenant or organization identifier
-- User identifier for user-specific data
-- Entity identifier
-- Page number and page size
-- Filters and sorting parameters
-- Language or culture
+Never share a cache key between results that belong to different tenants or authorization scopes.
 
-Avoid using the same cache key for results with different authorization or tenant scopes.
+## ValueTask Usage Rules
+
+A `ValueTask` must be consumed exactly once.
+
+- Await the result of `Send` directly.
+- Do not await the same `ValueTask` twice.
+- Do not read `.Result` before it completes.
+- To use it with `Task.WhenAll`, or to store it and await it later, convert it first with `.AsTask()`.
+
+## Migrating from 1.x
+
+| API | 1.x | 2.0 |
+|---|---|---|
+| `IMediator.Send(IRequest)` | `Task` | `ValueTask` |
+| `IMediator.Send<TResponse>(...)` | `Task<TResponse>` | `ValueTask<TResponse>` |
+| `IPipelineBehavior.Handle` | `Task<TResponse>` | `ValueTask<TResponse>` |
+| `RequestHandlerDelegate<TResponse>` | `Task<TResponse>` | `ValueTask<TResponse>` |
+| `IRequestHandler.Handle` | `Task` | unchanged |
+
+- Code that already does `await mediator.Send(...)` needs no change.
+- Methods that return `mediator.Send(...)` as a `Task` must either change their return type to `ValueTask` or call `.AsTask()`.
+- Custom pipeline behaviors must change `Task<TResponse> Handle` to `ValueTask<TResponse> Handle`.
+- Test mocks must return a value or a `ValueTask` instead of a `Task`:
+
+```csharp
+mediator.Send(Arg.Any<GetProductQuery>(), Arg.Any<CancellationToken>())
+    .Returns(product);
+```
 
 ## Public API Overview
 
@@ -454,19 +420,17 @@ var app = builder.Build();
 app.Run();
 ```
 
-Redis registration is optional. Remove `AddStackExchangeRedisCache` to use local in-memory caching only.
+Redis registration is optional. Remove `AddStackExchangeRedisCache` to use only local in-memory caching.
 
 ## Notes
 
-- Register `AddFlashMediatorHybridCache` only when query caching is required.
-- Cache invalidation occurs after a successful handler execution.
-- Cache tags should represent the resources affected by a command.
-- Keep local cache expiration shorter when running multiple application instances.
-- Cached response types should be serializable when using a distributed cache.
-- Cached objects should preferably be immutable.
-- Applications must remain correct when cached data expires or is unavailable.
-
-
+- Register `AddFlashMediatorHybridCache` only if you need query caching.
+- Cache invalidation happens only after the handler succeeds.
+- Cache tags should name the resources a command affects.
+- Keep `LocalCacheExpiration` short when you run several application instances.
+- Cached response types must be serializable if you use a distributed cache.
+- HybridCache reuses the same instance on L1 hits only for types that are `sealed` and marked `[ImmutableObject(true)]`. Every other type is deserialized again on each hit.
+- Your application must stay correct when cached data expires or is missing.
 
 ## License
 
