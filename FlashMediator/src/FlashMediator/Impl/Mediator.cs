@@ -5,7 +5,7 @@ namespace FlashMediator;
     public class Mediator : IMediator
     {
         private readonly IServiceProvider _serviceProvider;
-        private static readonly ConcurrentDictionary<Type, RequestHandlerBase> _requestHandlers = new();
+        private static readonly ConcurrentDictionary<Type, object> _requestHandlers = new();
 
         public Mediator(IServiceProvider serviceProvider)
         {
@@ -21,7 +21,7 @@ namespace FlashMediator;
             var handler = (RequestHandlerWrapper)_requestHandlers.GetOrAdd(requestType, type =>
             {
                 var wrapperType = typeof(VoidRequestHandlerWrapper<>).MakeGenericType(type);
-                return (RequestHandlerBase)Activator.CreateInstance(wrapperType)!;
+                return Activator.CreateInstance(wrapperType)!;
             });
 
             return handler.Handle(request, _serviceProvider, cancellationToken);
@@ -36,7 +36,7 @@ namespace FlashMediator;
             var handler = (RequestHandlerWrapper<TResponse>)_requestHandlers.GetOrAdd(requestType, type =>
             {
                 var wrapperType = typeof(GenericRequestHandlerWrapper<,>).MakeGenericType(type, typeof(TResponse));
-                return (RequestHandlerBase)Activator.CreateInstance(wrapperType)!;
+                return Activator.CreateInstance(wrapperType)!;
             });
 
             return handler.Handle(request, _serviceProvider, cancellationToken);
