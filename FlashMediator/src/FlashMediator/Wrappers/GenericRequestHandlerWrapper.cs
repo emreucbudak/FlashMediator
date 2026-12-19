@@ -7,16 +7,11 @@ internal sealed class GenericRequestHandlerWrapper<TRequest, TResponse> : Reques
     {
         var typedRequest = (TRequest)request;
 
-        ValueTask<TResponse> Handler()
-        {
-            return new ValueTask<TResponse>(serviceProvider.GetRequiredService<IRequestHandler<TRequest, TResponse>>()
-                .Handle(typedRequest, cancellationToken));
-        }
-
-        return serviceProvider
-            .GetServices<IPipelineBehavior<TRequest, TResponse>>()
-            .Reverse()
-            .Aggregate((RequestHandlerDelegate<TResponse>)Handler,
-                (next, pipeline) => () => pipeline.Handle(typedRequest, next, cancellationToken))();
+        return PipelineRunner.Run<TRequest, TResponse>(
+            typedRequest,
+            () => new ValueTask<TResponse>(serviceProvider.GetRequiredService<IRequestHandler<TRequest, TResponse>>()
+                .Handle(typedRequest, cancellationToken)),
+            serviceProvider,
+            cancellationToken);
     }
 }
