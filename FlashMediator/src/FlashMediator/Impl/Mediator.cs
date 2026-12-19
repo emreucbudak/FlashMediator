@@ -20,7 +20,7 @@ namespace FlashMediator;
 
             var handler = (RequestHandlerWrapper)_requestHandlers.GetOrAdd(requestType, type =>
             {
-                var wrapperType = typeof(VoidRequestHandlerWrapperImpl<>).MakeGenericType(type);
+                var wrapperType = typeof(VoidRequestHandlerWrapper<>).MakeGenericType(type);
                 return (RequestHandlerBase)Activator.CreateInstance(wrapperType)!;
             });
 
@@ -35,7 +35,7 @@ namespace FlashMediator;
 
             var handler = (RequestHandlerWrapper<TResponse>)_requestHandlers.GetOrAdd(requestType, type =>
             {
-                var wrapperType = typeof(GenericRequestHandlerWrapperImpl<,>).MakeGenericType(type, typeof(TResponse));
+                var wrapperType = typeof(GenericRequestHandlerWrapper<,>).MakeGenericType(type, typeof(TResponse));
                 return (RequestHandlerBase)Activator.CreateInstance(wrapperType)!;
             });
 
