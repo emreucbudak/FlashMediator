@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 namespace FlashMediator;
-internal class GenericRequestHandlerWrapper<TRequest, TResponse> : RequestHandlerWrapper<TResponse>
+internal sealed class GenericRequestHandlerWrapper<TRequest, TResponse> : RequestHandlerWrapper<TResponse>
     where TRequest : IRequest<TResponse>
 {
     public override ValueTask<TResponse> Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)

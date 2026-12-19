@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 namespace FlashMediator;
-internal class VoidRequestHandlerWrapper<TRequest> : RequestHandlerWrapper
+internal sealed class VoidRequestHandlerWrapper<TRequest> : RequestHandlerWrapper
     where TRequest : IRequest
 {
     public override ValueTask Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
