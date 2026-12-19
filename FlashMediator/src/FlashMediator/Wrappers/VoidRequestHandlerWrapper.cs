@@ -5,10 +5,12 @@ internal class VoidRequestHandlerWrapper<TRequest> : RequestHandlerWrapper
 {
     public override ValueTask Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
     {
+        var typedRequest = (TRequest)request;
+
         async ValueTask<Unit> Handler()
         {
             await serviceProvider.GetRequiredService<IRequestHandler<TRequest>>()
-                .Handle((TRequest)request, cancellationToken);
+                .Handle(typedRequest, cancellationToken);
             return Unit.Value;
         }
 
@@ -16,7 +18,7 @@ internal class VoidRequestHandlerWrapper<TRequest> : RequestHandlerWrapper
             .GetServices<IPipelineBehavior<TRequest, Unit>>()
             .Reverse()
             .Aggregate((RequestHandlerDelegate<Unit>)Handler,
-                (next, pipeline) => () => pipeline.Handle((TRequest)request, next, cancellationToken))();
+                (next, pipeline) => () => pipeline.Handle(typedRequest, next, cancellationToken))();
 
         if (result.IsCompletedSuccessfully)
         {
