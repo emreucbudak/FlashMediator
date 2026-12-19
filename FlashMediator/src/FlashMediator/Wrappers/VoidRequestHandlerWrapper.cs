@@ -3,7 +3,7 @@ namespace FlashMediator;
 internal sealed class VoidRequestHandlerWrapper<TRequest> : RequestHandlerWrapper
     where TRequest : IRequest
 {
-    public override ValueTask Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
+    public override async ValueTask Handle(object request, IServiceProvider serviceProvider, CancellationToken cancellationToken)
     {
         var typedRequest = (TRequest)request;
 
@@ -14,23 +14,10 @@ internal sealed class VoidRequestHandlerWrapper<TRequest> : RequestHandlerWrappe
             return Unit.Value;
         }
 
-        var result = serviceProvider
+        await serviceProvider
             .GetServices<IPipelineBehavior<TRequest, Unit>>()
             .Reverse()
             .Aggregate((RequestHandlerDelegate<Unit>)Handler,
                 (next, pipeline) => () => pipeline.Handle(typedRequest, next, cancellationToken))();
-
-        if (result.IsCompletedSuccessfully)
-        {
-            _ = result.Result;
-            return ValueTask.CompletedTask;
-        }
-
-        return AwaitResult(result);
-    }
-
-    private static async ValueTask AwaitResult(ValueTask<Unit> result)
-    {
-        await result;
     }
 }
