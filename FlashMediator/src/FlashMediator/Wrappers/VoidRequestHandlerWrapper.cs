@@ -7,17 +7,15 @@ internal sealed class VoidRequestHandlerWrapper<TRequest> : RequestHandlerWrappe
     {
         var typedRequest = (TRequest)request;
 
-        async ValueTask<Unit> Handler()
-        {
-            await serviceProvider.GetRequiredService<IRequestHandler<TRequest>>()
-                .Handle(typedRequest, cancellationToken);
-            return Unit.Value;
-        }
-
-        await serviceProvider
-            .GetServices<IPipelineBehavior<TRequest, Unit>>()
-            .Reverse()
-            .Aggregate((RequestHandlerDelegate<Unit>)Handler,
-                (next, pipeline) => () => pipeline.Handle(typedRequest, next, cancellationToken))();
+        await PipelineRunner.Run<TRequest, Unit>(
+            typedRequest,
+            async () =>
+            {
+                await serviceProvider.GetRequiredService<IRequestHandler<TRequest>>()
+                    .Handle(typedRequest, cancellationToken);
+                return Unit.Value;
+            },
+            serviceProvider,
+            cancellationToken);
     }
 }
