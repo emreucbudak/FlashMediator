@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Authors>Emre Üçbudak</Authors>
-    <Version>2.0.1</Version>
+    <Version>2.0.3</Version>
     <Title>FlashMediator</Title>
     <Company>Emre Üçbudak</Company>
     <Description>High Performance Mediator Packet for CQRS Pattern</Description>
@@ -15,7 +15,7 @@
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 	<PackageLicenseExpression>MIT</PackageLicenseExpression>
 	<RootNamespace>FlashMediator</RootNamespace>
-	<PackageReleaseNotes>ValueTask pipeline: IMediator.Send, IPipelineBehavior and RequestHandlerDelegate return ValueTask. HybridCache L1 hits complete without Task allocation.</PackageReleaseNotes>
+	<PackageReleaseNotes>Lower-allocation pipeline: the behavior chain is built without Reverse/Aggregate, a single behavior calls the handler directly, and void requests share the generic pipeline path. No public API changes.</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
