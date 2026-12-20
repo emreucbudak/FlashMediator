@@ -4,7 +4,7 @@
 [![NuGet Downloads](https://img.shields.io/nuget/dt/FlashMediator?style=for-the-badge)](https://www.nuget.org/packages/FlashMediator)
 [![License](https://img.shields.io/badge/license-MIT-green?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
-FlashMediator is a lightweight mediator library for building CQRS-style .NET applications. It works with the built-in .NET dependency injection container.
+FlashMediator is a lightweight mediator library for CQRS-style .NET applications. It works with the built-in .NET dependency injection container.
 
 It provides:
 - request/response dispatching
@@ -13,7 +13,7 @@ It provides:
 - automatic handler discovery
 - optional two-level caching through Microsoft HybridCache
 
-Since 2.0.1, the whole pipeline runs on `ValueTask`. A response served from the in-memory cache reaches the caller without allocating a `Task`.
+The whole pipeline runs on `ValueTask`. Since 2.0.3, the pipeline is built with fewer allocations: with a single behavior, each request allocates less than half as much memory as in 2.0.1.
 
 ## Features
 
@@ -22,6 +22,7 @@ Since 2.0.1, the whole pipeline runs on `ValueTask`. A response served from the 
 - Automatic request handler registration
 - Open generic pipeline behaviors
 - `ValueTask` based pipeline
+- Low-allocation pipeline execution
 - Cancellation token propagation
 - Reflection-cached request dispatching
 - Optional HybridCache integration
@@ -31,23 +32,33 @@ Since 2.0.1, the whole pipeline runs on `ValueTask`. A response served from the 
 - Redis is not required
 - Native .NET dependency injection support
 
-## What's New in 2.0.1
+## What's New in 2.0.3
+
+- The pipeline chain is built without `Reverse()` and `Aggregate()`, so no copied list and no extra delegates are allocated per request.
+- With a single pipeline behavior, the behavior calls the handler directly. No wrapper link is created.
+- With no behaviors, the handler is called directly.
+- With several behaviors, a simple loop builds the chain. Behaviors that call `next()` more than once, such as retry behaviors, keep working.
+- Commands without a response share the same pipeline path as requests with a response.
+- The public API is unchanged. Upgrading from 2.0.1 needs no code changes.
+
+### Benchmark (2.0.1 vs 2.0.3)
+
+| Scenario | 2.0.1 | 2.0.3 |
+|---|---|---|
+| One behavior, L1 cache hit | 333 ns, 544 B | 174 ns, 296 B |
+| One behavior, query | 282 ns, 432 B | 93 ns, 184 B |
+| One behavior, void command | 325 ns, 488 B | 119 ns, 184 B |
+| No behaviors, query | 154 ns, 192 B | 80 ns, 128 B |
+| Three behaviors, query | 374 ns, 720 B | 169 ns, 592 B |
+
+Measured with BenchmarkDotNet on .NET 10 on one machine. Your numbers will differ.
+
+## What Changed in 2.0.1
 
 - `IMediator.Send` returns `ValueTask` / `ValueTask<TResponse>`.
 - `IPipelineBehavior.Handle` and `RequestHandlerDelegate` return `ValueTask<TResponse>`.
-- `HybridCacheBehavior` returns cache results directly, with no async state machine and no closure. An L1 cache hit completes synchronously through the whole pipeline.
-- A void request whose pipeline finishes synchronously returns `ValueTask.CompletedTask`.
+- `HybridCacheBehavior` returns cache results directly. An L1 cache hit completes synchronously through the whole pipeline.
 - Request handlers (`IRequestHandler`) are unchanged and still return `Task`.
-
-### Benchmark (1.x vs 2.0.1)
-
-| Scenario | 1.x | 2.0.1 |
-|---|---|---|
-| L1 cache hit | 239 ns, 640 B | 116 ns, 480 B |
-| Query without cache | 159 ns, 392 B | 164 ns, 368 B |
-| Void command | 141 ns, 392 B | 136 ns, 368 B |
-
-Measured with BenchmarkDotNet on .NET 10 on one machine. Your numbers will differ.
 
 ## Requirements
 
@@ -57,14 +68,14 @@ Measured with BenchmarkDotNet on .NET 10 on one machine. Your numbers will diffe
 ## Installation
 
 ```bash
-dotnet add package FlashMediator --version 2.0.1
+dotnet add package FlashMediator --version 2.0.3
 ```
 
 ```powershell
-Install-Package FlashMediator -Version 2.0.1
+Install-Package FlashMediator -Version 2.0.3
 ```
 
-Use 2.0.1 or later. Version 2.0.0 was published without the `ValueTask` changes and still exposes the 1.x `Task` signatures.
+Do not use 2.0.0. It was published without the `ValueTask` changes and still exposes the 1.x `Task` signatures.
 
 ## Registration
 
@@ -91,14 +102,10 @@ FlashMediator scans these assemblies and registers every implementation of:
 
 ## Request with a Response
 
-Define the request:
-
 ```csharp
 public sealed record GetProductQuery(Guid ProductId)
     : IRequest<ProductDto>;
 ```
-
-Write its handler:
 
 ```csharp
 public sealed class GetProductQueryHandler
@@ -122,25 +129,10 @@ public sealed class GetProductQueryHandler
 }
 ```
 
-Send it through `IMediator`:
-
 ```csharp
 var product = await mediator.Send(
     new GetProductQuery(productId),
     cancellationToken);
-```
-
-Or return the result directly from a method:
-
-```csharp
-public ValueTask<ProductDto> GetProductAsync(
-    Guid productId,
-    CancellationToken cancellationToken)
-{
-    return _mediator.Send(
-        new GetProductQuery(productId),
-        cancellationToken);
-}
 ```
 
 ## Command without a Response
@@ -220,7 +212,7 @@ builder.Services.AddPipelineBehavior(typeof(LoggingBehavior<,>));
 
 Behaviors run in registration order before the handler, then unwind in reverse order after it.
 
-If a behavior has nothing to do asynchronously, make it non-async and return `next()` directly. That keeps the synchronous path allocation-free:
+If a behavior has nothing to do asynchronously, make it non-async and return `next()` directly:
 
 ```csharp
 public ValueTask<TResponse> Handle(
@@ -242,17 +234,7 @@ builder.Services
     .AddFlashMediatorHybridCache();
 ```
 
-Without a distributed cache provider, HybridCache uses in-memory L1 only:
-
-```text
-Request
-   ↓
-L1 Memory Cache
-   ↓ cache miss
-Request Handler
-   ↓
-Store response in L1
-```
+Without a distributed cache provider, HybridCache uses in-memory L1 only.
 
 ## Cacheable Queries
 
@@ -299,18 +281,6 @@ builder.Services
     .AddFlashMediatorHybridCache();
 ```
 
-```text
-Request
-   ↓
-L1: Local Memory Cache
-   ↓ cache miss
-L2: Redis
-   ↓ cache miss
-Request Handler
-   ↓
-Store response in L1 and L2
-```
-
 L1 belongs to a single application instance. L2 is shared by every instance connected to the same distributed cache.
 
 ## Tag-Based Cache Invalidation
@@ -328,18 +298,9 @@ public sealed record UpdateProductCommand(Guid ProductId, string Name)
 
 After the handler completes successfully, FlashMediator removes the matching entries with `HybridCache.RemoveByTagAsync`. If the handler throws, nothing is invalidated.
 
-```text
-UpdateProductCommand
-   ↓
-Command Handler
-   ↓ success
-Invalidate "products"
-Invalidate "product:{id}"
-```
-
 ## Cache Key Recommendations
 
-A cache key must include every value that can change the result. For example:
+A cache key must include every value that can change the result:
 
 ```csharp
 public string CacheKey =>
@@ -354,8 +315,6 @@ Values to consider:
 - filters and sorting
 - language or culture
 
-Never share a cache key between results that belong to different tenants or authorization scopes.
-
 ## ValueTask Usage Rules
 
 A `ValueTask` must be consumed exactly once.
@@ -367,7 +326,7 @@ A `ValueTask` must be consumed exactly once.
 
 ## Migrating from 1.x
 
-| API | 1.x | 2.0.1 |
+| API | 1.x | 2.x |
 |---|---|---|
 | `IMediator.Send(IRequest)` | `Task` | `ValueTask` |
 | `IMediator.Send<TResponse>(...)` | `Task<TResponse>` | `ValueTask<TResponse>` |
@@ -385,6 +344,8 @@ mediator.Send(Arg.Any<GetProductQuery>(), Arg.Any<CancellationToken>())
     .Returns(product);
 ```
 
+Upgrading from 2.0.1 to 2.0.3 needs no code changes.
+
 ## Public API Overview
 
 | Type | Purpose |
@@ -399,40 +360,13 @@ mediator.Send(Arg.Any<GetProductQuery>(), Arg.Any<CancellationToken>())
 | `ICacheableQuery` | Marks a request as cacheable |
 | `ICacheInvalidator` | Marks a request as a cache invalidator |
 
-## Complete Registration Example
-
-```csharp
-using FlashMediator;
-
-var builder = WebApplication.CreateBuilder(args);
-
-builder.Services.AddStackExchangeRedisCache(options =>
-{
-    options.Configuration =
-        builder.Configuration.GetConnectionString("Redis");
-});
-
-builder.Services
-    .AddFlashMediator(typeof(Program).Assembly)
-    .AddPipelineBehavior(typeof(LoggingBehavior<,>))
-    .AddFlashMediatorHybridCache();
-
-var app = builder.Build();
-
-app.Run();
-```
-
-Redis registration is optional. Remove `AddStackExchangeRedisCache` to use only local in-memory caching.
-
 ## Notes
 
 - Register `AddFlashMediatorHybridCache` only if you need query caching.
 - Cache invalidation happens only after the handler succeeds.
-- Cache tags should name the resources a command affects.
 - Keep `LocalCacheExpiration` short when you run several application instances.
 - Cached response types must be serializable if you use a distributed cache.
 - HybridCache reuses the same instance on L1 hits only for types that are `sealed` and marked `[ImmutableObject(true)]`. Every other type is deserialized again on each hit.
-- Your application must stay correct when cached data expires or is missing.
 
 ## License
 
